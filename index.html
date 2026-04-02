@@ -2,506 +2,261 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>QR-Sniper v3.0</title>
-    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>COLQR.G.B LAB</title>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;500;700&display=swap" rel="stylesheet">
     <style>
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        body { 
-            background: #000; color: #fff; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            overflow: hidden; height: 100dvh; width: 100vw; position: relative;
+        :root {
+            --bg: #050507; --panel: #0a0a0f; --accent: #00ff9d;
+            --r: #ff3e3e; --g: #00ff9d; --b: #0077ff; --text: #f0f0f0;
+        }
+        body {
+            margin: 0; background: var(--bg); color: var(--text);
+            font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column; align-items: center;
+            min-height: 100vh; transition: background 0.3s;
         }
         
-        /* Видео и Canvas на весь экран */
-        #video, #mainCanvas { 
-            position: absolute; top: 50%; left: 50%; 
-            transform: translate(-50%, -50%); 
-            min-width: 100%; min-height: 100%;
-            width: auto; height: auto;
-            object-fit: cover;
-        }
-        #video { display: none; }
+        /* Header */
+        header { padding: 40px 0 20px; text-align: center; }
+        .logo { font-size: 32px; font-weight: 700; letter-spacing: 5px; cursor: default; }
+        .logo span.white { color: #fff; }
+        .logo span.green { color: var(--g); text-shadow: 0 0 10px var(--g); }
+        .logo span.blue { color: var(--b); text-shadow: 0 0 10px var(--b); }
 
-        /* Затемнение вокруг ROI */
-        .vignette {
-            position: absolute; inset: 0; pointer-events: none; z-index: 10;
-            background: radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.85) 70%);
+        /* Динамическое Окно Просмотра */
+        .viewport-container {
+            position: relative; width: 90vw; height: 90vw; max-width: 500px; max-height: 500px;
+            border: 1px solid #1a1a25; background: #000; overflow: hidden;
+            transition: all 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+            display: flex; justify-content: center; align-items: center;
+            box-shadow: 0 0 20px rgba(0, 255, 157, 0.1);
         }
-
-        /* UI Контейнер */
-        .ui-layer { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; pointer-events: none; }
-        .ui-layer > * { pointer-events: auto; }
-
-        /* Верхняя панель */
-        .top-bar { display: flex; justify-content: space-between; padding: 20px; align-items: flex-start; }
-        .logo { font-weight: 800; font-size: 1.1rem; letter-spacing: 1px; color: #44ff44; text-shadow: 0 0 10px rgba(68,255,68,0.5); }
-        .btn-flash { 
-            background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); 
-            color: #fff; padding: 8px 16px; border-radius: 20px; font-weight: 600; font-size: 0.9rem;
+        /* Состояние после захвата */
+        .viewport-container.analyzing {
+            width: 250px; height: 250px; border-color: var(--accent);
+            box-shadow: 0 0 40px rgba(0, 255, 157, 0.3); margin-bottom: 20px;
         }
-
-        /* Центральная рамка */
-        .target-frame {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            width: 300px; height: 300px; /* Визуальный размер на экране */
-            border: 2px solid rgba(68,255,68,0.5);
-            box-shadow: 0 0 20px rgba(68,255,68,0.1);
-            transition: border-color 0.3s, box-shadow 0.3s;
-        }
-        .target-frame.waiting { border-color: #f5a623; box-shadow: 0 0 20px rgba(245,166,35,0.2); }
-        .target-frame.frozen { border-color: #fff; box-shadow: 0 0 30px rgba(255,255,255,0.3); }
+        video, #freezeCanvas { width: 100%; height: 100%; object-fit: cover; }
         
-        /* Уголки рамки */
-        .corner { position: absolute; width: 30px; height: 30px; border-color: #44ff44; border-style: solid; border-width: 0; transition: border-color 0.3s; }
-        .t-l { top: -2px; left: -2px; border-top-width: 4px; border-left-width: 4px; border-top-left-radius: 5px; }
-        .t-r { top: -2px; right: -2px; border-top-width: 4px; border-right-width: 4px; border-top-right-radius: 5px; }
-        .b-l { bottom: -2px; left: -2px; border-bottom-width: 4px; border-left-width: 4px; border-bottom-left-radius: 5px; }
-        .b-r { bottom: -2px; right: -2px; border-bottom-width: 4px; border-right-width: 4px; border-bottom-right-radius: 5px; }
-        .target-frame.waiting .corner { border-color: #f5a623; }
-        .target-frame.frozen .corner { border-color: #fff; }
-
-        /* Сканирующая линия */
-        .scan-line {
-            position: absolute; top: 0; left: 5%; width: 90%; height: 2px;
-            background: linear-gradient(90deg, transparent, #44ff44, transparent);
-            box-shadow: 0 0 8px #44ff44;
-            animation: scan 2s linear infinite;
-            opacity: 0.7;
-        }
-        .target-frame.frozen .scan-line, .target-frame.waiting .scan-line { display: none; }
-        @keyframes scan { 0% { top: 0% } 100% { top: 100% } }
-
-        /* SVG Progress Arc */
-        .progress-svg {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            width: 340px; height: 340px; pointer-events: none; opacity: 0; transition: opacity 0.3s;
-        }
-        .progress-svg.active { opacity: 1; }
-        .progress-circle {
-            fill: none; stroke: #f5a623; stroke-width: 4; stroke-linecap: round;
-            stroke-dasharray: 1068; /* 2 * PI * 170 */
-            stroke-dashoffset: 0;
-            transform: rotate(-90deg); transform-origin: center;
-            transition: stroke-dashoffset 0.1s linear;
+        .laser-line {
+            position: absolute; top: 0; left: 0; width: 100%; height: 4px;
+            background: #fff; box-shadow: 0 0 20px 5px var(--g), 0 0 40px 10px var(--g);
+            display: none; z-index: 10; filter: blur(1px);
         }
 
-        /* Низ: Статусы каналов */
-        .bottom-panel { 
-            margin-top: auto; padding: 40px 20px 40px; 
-            background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
-            display: flex; flex-direction: column; align-items: center; gap: 20px;
+        /* Вертикальный Стек Результатов */
+        .results-stack {
+            width: 90%; max-width: 500px; display: flex; flex-direction: column; gap: 12px; margin: 20px 0;
         }
-        
-        .channels-row { display: flex; gap: 15px; }
-        .ch-badge {
-            display: flex; align-items: center; gap: 8px; padding: 8px 16px;
-            background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.2);
-            border-radius: 8px; font-family: monospace; font-weight: bold; font-size: 1rem;
-            transition: all 0.3s;
+        .channel-row {
+            background: var(--panel); border: 1px solid #1a1a25; padding: 15px;
+            border-radius: 4px; transition: 0.3s; cursor: pointer;
         }
-        .ch-badge.confirmed { border-color: #44ff44; color: #44ff44; background: rgba(68,255,68,0.1); box-shadow: 0 0 10px rgba(68,255,68,0.2); }
-        .ch-badge.mismatch { border-color: #ff4455; color: #ff4455; background: rgba(255,68,85,0.1); }
-        .ch-badge.scanning { border-color: #888; color: #888; }
-        .status-icon { font-size: 1.2rem; }
+        .channel-row.active { border-color: var(--clr); background: rgba(0,0,0,0.4); }
+        .channel-label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #444; margin-bottom: 5px; }
+        .channel-row.active .channel-label { color: var(--clr); }
+        .channel-content { font-family: monospace; font-size: 14px; color: #666; word-break: break-all; }
+        .channel-row.active .channel-content { color: #fff; }
+        .retry-msg { font-size: 11px; color: #444; margin-top: 5px; display: block; }
 
-        /* Карточка результата */
-        .result-card {
-            width: 100%; max-width: 400px; background: #1e1e1e; border: 1px solid #44ff44;
-            border-radius: 12px; padding: 20px; text-align: center;
-            transform: translateY(50px); opacity: 0; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        /* Кнопки */
+        .btn-grid {
+            width: 90%; max-width: 500px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-bottom: 50px;
         }
-        .result-card.visible { transform: translateY(0); opacity: 1; }
-        .result-text { word-break: break-all; font-size: 1.1rem; margin-bottom: 15px; line-height: 1.4; }
-        .btn-copy { background: #44ff44; color: #000; border: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; width: 100%; }
+        .btn {
+            background: #111; border: 1px solid #222; color: #fff; padding: 15px;
+            font-family: inherit; font-weight: 500; cursor: pointer; border-radius: 4px;
+            transition: 0.2s; font-size: 13px;
+        }
+        .btn:hover { border-color: var(--accent); color: var(--accent); }
+        .btn-main { grid-column: span 2; background: var(--accent); color: #000; border: none; font-weight: 700; font-size: 16px; }
+        .btn-reset { grid-column: span 2; border-color: #331111; color: #884444; }
 
-        .btn-reset {
-            position: absolute; bottom: 20px; right: 20px; background: rgba(255,255,255,0.1); 
-            border: 1px solid #fff; color: #fff; padding: 10px 20px; border-radius: 6px; font-weight: bold;
-            display: none; z-index: 30;
+        .flash-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #fff; opacity: 0; pointer-events: none; z-index: 100;
+        }
+
+        @keyframes laserMove {
+            0% { top: 0; opacity: 1; }
+            90% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
         }
     </style>
 </head>
 <body>
 
-    <video id="video" playsinline autoplay muted></video>
-    <canvas id="mainCanvas"></canvas>
-    <div class="vignette"></div>
+<header>
+    <div class="logo"><span class="white">COLQR</span><span class="green">.G.</span><span class="blue">B</span> <span class="white">LAB</span></div>
+</header>
 
-    <div class="ui-layer">
-        <div class="top-bar">
-            <div class="logo">QR-SNIPER 3.0</div>
-            <button class="btn-flash" id="btnFlash">Flash OFF</button>
-        </div>
+<div class="viewport-container" id="viewPort">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="freezeCanvas" style="display:none"></canvas>
+    <div class="laser-line" id="laser"></div>
+</div>
 
-        <div class="target-frame" id="targetFrame">
-            <div class="corner t-l"></div><div class="corner t-r"></div>
-            <div class="corner b-l"></div><div class="corner b-r"></div>
-            <div class="scan-line"></div>
-        </div>
-
-        <svg class="progress-svg" id="progressSvg" viewBox="0 0 340 340">
-            <circle class="progress-circle" id="progressCircle" cx="170" cy="170" r="170"></circle>
-        </svg>
-
-        <div class="bottom-panel">
-            <div class="channels-row">
-                <div class="ch-badge scanning" id="chR"><span class="status-icon">⏳</span> R</div>
-                <div class="ch-badge scanning" id="chG"><span class="status-icon">⏳</span> G</div>
-                <div class="ch-badge scanning" id="chB"><span class="status-icon">⏳</span> B</div>
-            </div>
-            <div class="result-card" id="resultCard">
-                <div class="result-text" id="resultText">—</div>
-                <button class="btn-copy" id="btnCopy">Copy Result</button>
-            </div>
-        </div>
+<div class="results-stack">
+    <div class="channel-row" id="row-0" style="--clr: var(--r)" onclick="retryChannel(0)">
+        <div class="channel-label">Red Channel</div>
+        <div class="channel-content">Не удалось прочитать — попробовать снова</div>
     </div>
+    <div class="channel-row" id="row-1" style="--clr: var(--g)" onclick="retryChannel(1)">
+        <div class="channel-label">Green Channel</div>
+        <div class="channel-content">Не удалось прочитать — попробовать снова</div>
+    </div>
+    <div class="channel-row" id="row-2" style="--clr: var(--b)" onclick="retryChannel(2)">
+        <div class="channel-label">Blue Channel</div>
+        <div class="channel-content">Не удалось прочитать — попробовать снова</div>
+    </div>
+</div>
 
-    <button class="btn-reset" id="btnReset">Scan Again</button>
+<div class="btn-grid">
+    <button class="btn" onclick="startCamera()">Включить камеру</button>
+    <button class="btn" onclick="document.getElementById('fileInput').click()">Загрузить фото</button>
+    <button class="btn btn-main" onclick="generateAction()">Сгенерировать</button>
+    <button class="btn btn-reset" onclick="location.reload()">Сбросить всё (Reset)</button>
+</div>
+
+<div class="flash-overlay" id="flash"></div>
+<input type="file" id="fileInput" style="display:none" accept="image/*">
 
 <script>
-// Константы алгоритма
-const ROI = 500;
-const BLOCK = 15;
-const T_THRESH = 0.85;
-const CONSENSUS_TIMEOUT = 2000;
-const TARGET_FPS = 8;
-const FRAME_INTERVAL = 1000 / TARGET_FPS;
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const video = document.getElementById('video');
+    const viewPort = document.getElementById('viewPort');
+    const laser = document.getElementById('laser');
+    const flash = document.getElementById('flash');
+    const freezeCanvas = document.getElementById('freezeCanvas');
+    
+    let isScanning = true;
+    let channelResults = [null, null, null];
 
-// Элементы DOM
-const video = document.getElementById('video');
-const canvas = document.getElementById('mainCanvas');
-const ctx = canvas.getContext('2d', { willReadFrequently: true });
-const targetFrame = document.getElementById('targetFrame');
-const progressSvg = document.getElementById('progressSvg');
-const progressCircle = document.getElementById('progressCircle');
-const resultCard = document.getElementById('resultCard');
-const resultText = document.getElementById('resultText');
-const btnFlash = document.getElementById('btnFlash');
-const btnReset = document.getElementById('btnReset');
-const chBadges = { r: document.getElementById('chR'), g: document.getElementById('chG'), b: document.getElementById('chB') };
+    // --- SOUNDS ---
+    function playLaserDeep() {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 1.8);
+        g.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 1.8);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 1.8);
+    }
 
-// Состояние приложения
-let state = 'SCANNING'; // SCANNING, WAITING, FROZEN
-let timerStart = 0;
-let timerRAF = null;
-let processTimer = null;
-let flashOn = false;
-let track = null;
+    function playSuccessTone() {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+        g.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.4);
+    }
 
-// Буферы (выделяются один раз для производительности)
-let grayR = new Uint8ClampedArray(ROI * ROI);
-let grayG = new Uint8ClampedArray(ROI * ROI);
-let grayB = new Uint8ClampedArray(ROI * ROI);
-let integral = new Float64Array(ROI * ROI);
-
-let binR = new Uint8ClampedArray(ROI * ROI * 4);
-let binG = new Uint8ClampedArray(ROI * ROI * 4);
-let binB = new Uint8ClampedArray(ROI * ROI * 4);
-
-let roiImageData = ctx.createImageData(ROI, ROI);
-let binImageR = new ImageData(binR, ROI, ROI);
-let binImageG = new ImageData(binG, ROI, ROI);
-let binImageB = new ImageData(binB, ROI, ROI);
-
-canvas.width = ROI;
-canvas.height = ROI;
-
-// Результаты консенсуса
-let results = { r: null, g: null, b: null };
-let snapshotDataUrl = null;
-
-// --- ИНИЦИАЛИЗАЦИЯ КАМЕРЫ ---
-async function initCamera() {
-    try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: false
+    // --- LOGIC ---
+    function startCamera() {
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(stream => {
+            video.srcObject = stream;
+            tick();
         });
-        video.srcObject = stream;
-        track = stream.getVideoTracks()[0];
-        video.onloadedmetadata = () => {
-            video.play();
-            processTimer = setInterval(processFrame, FRAME_INTERVAL);
-        };
-    } catch (err) {
-        alert('Ошибка доступа к камере: ' + err.message);
     }
-}
 
-// --- ВСПЫШКА ---
-btnFlash.addEventListener('click', () => {
-    if (!track) return;
-    flashOn = !flashOn;
-    track.applyConstraints({ advanced: [{ torch: flashOn }] }).catch(e => console.error(e));
-    btnFlash.textContent = flashOn ? 'Flash ON' : 'Flash OFF';
-    btnFlash.style.background = flashOn ? 'rgba(255,200,0,0.3)' : 'rgba(255,255,255,0.1)';
-});
-
-// --- АЛГОРИТМЫ ОБРАБОТКИ ИЗОБРАЖЕНИЙ ---
-
-// Вырезание ROI и разделение каналов
-function extractChannels(imgData) {
-    const d = imgData.data;
-    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
-        grayR[j] = d[i];
-        grayG[j] = d[i + 1];
-        grayB[j] = d[i + 2];
-    }
-}
-
-// Построение интегрального изображения
-function calcIntegral(gray) {
-    let sum = 0;
-    for (let x = 0; x < ROI; x++) {
-        sum += gray[x];
-        integral[x] = sum;
-    }
-    for (let y = 1; y < ROI; y++) {
-        sum = 0;
-        for (let x = 0; x < ROI; x++) {
-            sum += gray[y * ROI + x];
-            integral[y * ROI + x] = sum + integral[(y - 1) * ROI + x];
-        }
-    }
-}
-
-// Адаптивная бинаризация Bradley-Roth
-function bradleyRoth(gray, bin, w, h) {
-    const half = Math.floor(BLOCK / 2);
-    for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const y1 = Math.max(0, y - half), x1 = Math.max(0, x - half);
-            const y2 = Math.min(h - 1, y + half), x2 = Math.min(w - 1, x + half);
-            const area = (x2 - x1 + 1) * (y2 - y1 + 1);
+    function tick() {
+        if (isScanning && video.readyState === video.HAVE_ENOUGH_DATA) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 500; canvas.height = 500;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, (video.videoWidth-500)/2, (video.videoHeight-500)/2, 500, 500, 0, 0, 500, 500);
             
-            let sum = integral[y2 * w + x2];
-            if (x1 > 0) sum -= integral[y2 * w + (x1 - 1)];
-            if (y1 > 0) sum -= integral[(y1 - 1) * w + x2];
-            if (x1 > 0 && y1 > 0) sum += integral[(y1 - 1) * w + (x1 - 1)];
-            
-            const mean = sum / area;
-            const val = gray[y * w + x] > (mean * T_THRESH) ? 255 : 0;
-            const idx = (y * w + x) * 4;
-            bin[idx] = val; bin[idx+1] = val; bin[idx+2] = val; bin[idx+3] = 255;
+            const imgData = ctx.getImageData(0, 0, 500, 500);
+            let foundAny = false;
+
+            for (let i = 0; i < 3; i++) {
+                if (channelResults[i]) continue;
+                const qr = jsQR(applyBradley(imgData, i), 500, 500);
+                if (qr) {
+                    channelResults[i] = qr.data;
+                    updateUI(i, qr.data);
+                    foundAny = true;
+                }
+            }
+            if (foundAny) triggerFX();
         }
+        requestAnimationFrame(tick);
     }
-}
 
-// Декодирование одного канала
-function decodeChannel(gray, bin, binImg) {
-    calcIntegral(gray);
-    bradleyRoth(gray, bin, ROI, ROI);
-    return jsQR(bin, ROI, ROI);
-}
-
-// --- ЛОГИКА КОНСЕНСУСА ---
-function handleDecode(ch, code) {
-    if (state === 'FROZEN') return;
-
-    if (state === 'SCANNING' && code) {
-        // Первый успех - начинаем ожидание
-        state = 'WAITING';
-        timerStart = performance.now();
-        results[ch] = code;
-        updateUI(ch, 'confirmed');
-        snapshotDataUrl = canvas.toDataURL('image/jpeg', 0.9); // Сохраняем снапшот
-        progressSvg.classList.add('active');
-        targetFrame.classList.add('waiting');
-        targetFrame.classList.remove('frozen');
-        updateTimer();
-    } else if (state === 'WAITING' && code) {
-        // Подтверждение от других каналов
-        results[ch] = code;
-        const isMatch = code === results[getFirstConfirmedChannel()];
-        updateUI(ch, isMatch ? 'confirmed' : 'mismatch');
+    function triggerFX() {
+        isScanning = false;
+        // Стоп-кадр
+        freezeCanvas.width = video.videoWidth;
+        freezeCanvas.height = video.videoHeight;
+        freezeCanvas.getContext('2d').drawImage(video, 0, 0);
+        video.style.display = 'none';
+        freezeCanvas.style.display = 'block';
         
-        // Если все 3 подтвердили
-        if (results.r && results.g && results.b) {
-            freezeFrame();
+        // Сужение окна
+        viewPort.classList.add('analyzing');
+        
+        // Лазер
+        laser.style.display = 'block';
+        laser.style.animation = 'laserMove 1.8s forwards';
+        playLaserDeep();
+
+        setTimeout(() => {
+            flash.style.opacity = '1';
+            setTimeout(() => { flash.style.opacity = '0'; }, 300);
+            playSuccessTone();
+        }, 1800);
+    }
+
+    function updateUI(idx, text) {
+        const row = document.getElementById(`row-${idx}`);
+        row.classList.add('active');
+        row.querySelector('.channel-content').innerText = text;
+    }
+
+    function retryChannel(idx) {
+        if (channelResults[idx]) return;
+        isScanning = true;
+        video.style.display = 'block';
+        freezeCanvas.style.display = 'none';
+        viewPort.classList.remove('analyzing');
+    }
+
+    function generateAction() {
+        alert("Генерация RGB QR-кода на основе: \n" + channelResults.filter(r => r).join("\n"));
+    }
+
+    // Алгоритм Брэдли-Рота (сохраненный из прошлой версии)
+    function applyBradley(sourceData, ch) {
+        const w = 500, h = 500, input = sourceData.data;
+        const output = new Uint8ClampedArray(w * h * 4);
+        const intImg = new Int32Array(w * h);
+        const s = 62, t = 15;
+        for (let y = 0; y < h; y++) {
+            let sum = 0;
+            for (let x = 0; x < w; x++) {
+                sum += input[(y * w + x) * 4 + ch];
+                intImg[y * w + x] = (y > 0 ? intImg[(y - 1) * w + x] : 0) + sum;
+            }
         }
-    }
-}
-
-function getFirstConfirmedChannel() {
-    if (results.r) return 'r';
-    if (results.g) return 'g';
-    return 'b';
-}
-
-function updateTimer() {
-    if (state !== 'WAITING') return;
-    
-    const elapsed = performance.now() - timerStart;
-    const progress = Math.min(elapsed / CONSENSUS_TIMEOUT, 1);
-    
-    // Обновляем круговой прогресс (периметр ~1068)
-    const offset = 1068 * (1 - progress);
-    progressCircle.style.strokeDashoffset = offset;
-    progressCircle.style.stroke = progress > 0.8 ? '#ff4455' : '#f5a623';
-
-    if (progress >= 1) {
-        freezeFrame();
-        return;
-    }
-    timerRAF = requestAnimationFrame(updateTimer);
-}
-
-function freezeFrame() {
-    if (state === 'FROZEN') return;
-    state = 'FROZEN';
-    cancelAnimationFrame(timerRAF);
-    clearInterval(processTimer);
-    video.pause();
-    
-    progressSvg.classList.remove('active');
-    targetFrame.classList.remove('waiting');
-    targetFrame.classList.add('frozen');
-    btnReset.style.display = 'block';
-
-    // Мажоритарное голосование
-    const texts = [results.r, results.g, results.b].filter(t => t);
-    const counts = {};
-    texts.forEach(t => counts[t] = (counts[t] || 0) + 1);
-    let finalText = texts[0];
-    let maxCount = 0;
-    for (let t in counts) { if (counts[t] > maxCount) { maxCount = counts[t]; finalText = t; } }
-
-    // Помечаем неудачные как failed
-    ['r', 'g', 'b'].forEach(ch => {
-        if (!results[ch]) updateUI(ch, 'mismatch'); // или styled as failed
-    });
-
-    // Показываем результат
-    resultText.textContent = finalText;
-    resultCard.classList.add('visible');
-
-    // Рисуем финальный замороженный кадр
-    if (snapshotDataUrl) {
-        const img = new Image();
-        img.onload = () => {
-            ctx.clearRect(0, 0, ROI, ROI);
-            ctx.drawImage(img, 0, 0, ROI, ROI);
-        };
-        img.src = snapshotDataUrl;
-    }
-}
-
-function updateUI(ch, statusClass) {
-    const badge = chBadges[ch];
-    badge.className = `ch-badge ${statusClass}`;
-    const icons = { confirmed: '✅', mismatch: '☹️', scanning: '⏳' };
-    badge.querySelector('.status-icon').textContent = icons[statusClass] || '⏳';
-}
-
-// --- ГЛАВНЫЙ ЦИКЛ ---
-function processFrame() {
-    if (state === 'FROZEN' || video.readyState < 2) return;
-
-    // 1. Вырезаем центральную область 500x500 (ROI)
-    const vw = video.videoWidth, vh = video.videoHeight;
-    const minDim = Math.min(vw, vh);
-    const sx = (vw - minDim) / 2;
-    const sy = (vh - minDim) / 2;
-    
-    ctx.drawImage(video, sx, sy, minDim, minDim, 0, 0, ROI, ROI);
-    const imgData = ctx.getImageData(0, 0, ROI, ROI);
-
-    // 2. Разделяем на каналы
-    extractChannels(imgData);
-
-    // 3. Параллельно (последовательно в JS, но изолированно) декодируем
-    const resR = decodeChannel(grayR, binR, binImageR);
-    const resG = decodeChannel(grayG, binG, binImageG);
-    const resB = decodeChannel(grayB, binB, binImageB);
-
-    // 4. Обрабатываем результаты через конечный автомат
-    handleDecode('r', resR ? resR.data : null);
-    handleDecode('g', resG ? resG.data : null);
-    handleDecode('b', resB ? resB.data : null);
-
-    // 5. Рисуем поверх оригинального кадра (Grid Overlay, если есть локация)
-    if (state === 'SCANNING') {
-        ctx.drawImage(video, sx, sy, minDim, minDim, 0, 0, ROI, ROI); // Перерисовываем чистый кадр
-        drawOverlays(resR, resG, resB);
-    } else if (state === 'WAITING') {
-        // В режиме ожидания продолжаем показывать видео + оверлеи
-        ctx.drawImage(video, sx, sy, minDim, minDim, 0, 0, ROI, ROI);
-        drawOverlays(resR, resG, resB);
-    }
-}
-
-function drawOverlays(resR, resG, resB) {
-    const locs = [resR, resG, resB].map(r => r ? r.location : null);
-    const colors = ['#ff3b3b', '#22e85c', '#3b8bff'];
-    
-    locs.forEach((loc, i) => {
-        if (loc) {
-            drawGrid(loc, colors[i]);
-            drawBoundingBox(loc, colors[i]);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const x1 = Math.max(x - s, 0), x2 = Math.min(x + s, w - 1);
+                const y1 = Math.max(y - s, 0), y2 = Math.min(y + s, h - 1);
+                const count = (x2 - x1) * (y2 - y1);
+                const sum = intImg[y2 * w + x2] - intImg[y1 * w + x2] - intImg[y2 * w + x1] + intImg[y1 * w + x1];
+                const val = input[(y * w + x) * 4 + ch];
+                const final = (val * count < sum * (100 - t) / 100) ? 0 : 255;
+                const idx = (y * w + x) * 4;
+                output[idx] = output[idx+1] = output[idx+2] = final; output[idx+3] = 255;
+            }
         }
-    });
-}
-
-function drawBoundingBox(loc, color) {
-    ctx.beginPath();
-    ctx.moveTo(loc.topLeftCorner.x, loc.topLeftCorner.y);
-    ctx.lineTo(loc.topRightCorner.x, loc.topRightCorner.y);
-    ctx.lineTo(loc.bottomRightCorner.x, loc.bottomRightCorner.y);
-    ctx.lineTo(loc.bottomLeftCorner.x, loc.bottomLeftCorner.y);
-    ctx.closePath();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-}
-
-function drawGrid(loc, color) {
-    const n = 10;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.5;
-
-    const { topLeftCorner: tl, topRightCorner: tr, bottomRightCorner: br, bottomLeftCorner: bl } = loc;
-
-    function lerp(a, b, t) { return a + (b - a) * t; }
-
-    for (let i = 1; i < n; i++) {
-        const t = i / n;
-        // Горизонтальные
-        const lx1 = lerp(tl.x, bl.x, t), ly1 = lerp(tl.y, bl.y, t);
-        const lx2 = lerp(tr.x, br.x, t), ly2 = lerp(tr.y, br.y, t);
-        ctx.beginPath(); ctx.moveTo(lx1, ly1); ctx.lineTo(lx2, ly2); ctx.stroke();
-        // Вертикальные
-        const tx1 = lerp(tl.x, tr.x, t), ty1 = lerp(tl.y, tr.y, t);
-        const tx2 = lerp(bl.x, br.x, t), ty2 = lerp(bl.y, br.y, t);
-        ctx.beginPath(); ctx.moveTo(tx1, ty1); ctx.lineTo(tx2, ty2); ctx.stroke();
+        return output;
     }
-    ctx.globalAlpha = 1.0;
-}
-
-// --- КНОПКИ УПРАВЛЕНИЯ ---
-btnReset.addEventListener('click', () => {
-    state = 'SCANNING';
-    results = { r: null, g: null, b: null };
-    snapshotDataUrl = null;
-    resultCard.classList.remove('visible');
-    btnReset.style.display = 'none';
-    targetFrame.classList.remove('frozen', 'waiting');
-    progressCircle.style.strokeDashoffset = 0;
-    
-    ['r', 'g', 'b'].forEach(ch => updateUI(ch, 'scanning'));
-    
-    video.play();
-    processTimer = setInterval(processFrame, FRAME_INTERVAL);
-});
-
-document.getElementById('btnCopy').addEventListener('click', () => {
-    navigator.clipboard.writeText(resultText.textContent).then(() => alert('Скопировано!'));
-});
-
-// Запуск
-initCamera();
-
 </script>
 </body>
 </html>
